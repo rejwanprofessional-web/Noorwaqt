@@ -1,4 +1,5 @@
-name: Build APK
+
+name: Build Noor Waqt APK
 
 on:
   push:
@@ -10,33 +11,99 @@ jobs:
     defaults:
       run:
         working-directory: noor
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-      - name: Unzip project
+
+      - name: Extract updated project
         working-directory: .
-        run: unzip -q noor-waqt-apk-project.zip
-      - run: npm install
+        run: unzip -oq noor-waqt-widget-project.zip
+
+      - name: Install dependencies
+        run: npm install
+
       - name: Create Android project
         run: |
           npx cap add android
           npx @capacitor/assets generate --android --iconBackgroundColor '#0f2027' --iconBackgroundColorDark '#0f2027'
-          sed -i '/android.permission.INTERNET/a\    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />' android/app/src/main/AndroidManifest.xml
+
+      - name: Configure Android
+        run: |
           mkdir -p android/app/src/main/res/drawable
           cp resources/ic_stat_noor.xml android/app/src/main/res/drawable/ic_stat_noor.xml
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          for permission in [
+              "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.ACCESS_FINE_LOCATION",
+              "android.permission.SCHEDULE_EXACT_ALARM"
+          ]:
+              tag = f'<uses-permission android:name="{permission}" />'
+              if permission not in s:
+                  s = s.replace("</manifest>", "    " + tag + "\n</manifest>")
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - name: Install Home Screen Widget
+        run: |
+          mkdir -p android/app/src/main/java/com/noor/waqt
+          cp widget-android/src/com/noor/waqt/*.java android/app/src/main/java/com/noor/waqt/
+          mkdir -p android/app/src/main/res/layout android/app/src/main/res/drawable android/app/src/main/res/xml
+          cp widget-android/res/layout/*.xml android/app/src/main/res/layout/
+          cp widget-android/res/drawable/widget_*.xml android/app/src/main/res/drawable/
+          cp widget-android/res/xml/noor_widget_info.xml android/app/src/main/res/xml/
+
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          receiver = """
+              <receiver android:name=".NoorWidgetProvider" android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                  </intent-filter>
+                  <meta-data android:name="android.appwidget.provider" android:resource="@xml/noor_widget_info" />
+              </receiver>
+              <receiver android:name=".NoorWidgetActionReceiver" android:exported="false" />
+          """
+          if "NoorWidgetProvider" not in s:
+              s = s.replace("</application>", receiver + "\n</application>")
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+          python3 - <<'PY'
+          p = "android/app/src/main/java/com/noor/waqt/MainActivity.java"
+          s = open(p, encoding="utf-8").read()
+          if "NoorWidgetPlugin" not in s:
+              s = s.replace(
+                  "import com.getcapacitor.BridgeActivity;",
+                  "import com.getcapacitor.BridgeActivity;\nimport com.noor.waqt.NoorWidgetPlugin;"
+              )
+              s = s.replace(
+                  "public class MainActivity extends BridgeActivity {",
+                  "public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        registerPlugin(NoorWidgetPlugin.class);\n        super.onCreate(savedInstanceState);\n    }"
+              )
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
           npx cap sync android
+
       - name: Build APK
         working-directory: noor/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+
       - uses: actions/upload-artifact@v4
         with:
-          name: noor-waqt-apk
+          name: Noor-Waqt-Widget-APK
           path: noor/android/app/build/outputs/apk/debug/app-debug.apk
